@@ -40,6 +40,13 @@
                                 invisible="not somaza_whatsapp_url"/>
                     </div>
                     <group>
+                        <group string="Endereço de Entrega (Manual)">
+                            <field name="somaza_delivery_street" placeholder="Rua, Avenida, Número..."/>
+                            <field name="somaza_delivery_district"/>
+                            <field name="somaza_delivery_city"/>
+                            <field name="somaza_delivery_state" placeholder="SC"/>
+                            <field name="somaza_delivery_zip"/>
+                        </group>
                         <group string="Status &amp; Recebimento">
                             <field name="somaza_delivery_status"/>
                             <field name="somaza_delivered_at"/>
@@ -55,6 +62,117 @@
         </field>
     </record>
 
+    <!-- Dedicated Clean Form View for Entregas App (no carrier, tracking, weight, shipping_weight, project) -->
+    <record id="view_picking_form_somaza_entregas_only" model="ir.ui.view">
+        <field name="name">stock.picking.form.somaza.entregas.only</field>
+        <field name="model">stock.picking</field>
+        <field name="priority" eval="99"/>
+        <field name="arch" type="xml">
+            <form string="Entrega">
+                <header>
+                    <button name="action_confirm" string="Marcar como Pendente" type="object" class="oe_highlight"
+                            invisible="state != 'draft'"/>
+                    <button name="action_assign" string="Verificar Disponibilidade" type="object" class="oe_highlight"
+                            invisible="state not in ('confirmed', 'waiting')"/>
+                    <button name="button_validate" string="Validar" type="object" class="oe_highlight"
+                            invisible="state in ('draft', 'done', 'cancel')"/>
+                    <button name="action_cancel" string="Cancelar" type="object"
+                            invisible="state in ('done', 'cancel')"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,confirmed,assigned,done"/>
+                </header>
+                <sheet>
+                    <div class="oe_title">
+                        <h1>
+                            <field name="name" readonly="1"/>
+                        </h1>
+                    </div>
+                    <group>
+                        <group string="Cliente &amp; Entrega">
+                            <field name="partner_id" string="Cliente"/>
+                            <field name="somaza_delivery_street" placeholder="Rua, Avenida, Número..."/>
+                            <field name="somaza_delivery_district"/>
+                            <field name="somaza_delivery_city"/>
+                            <field name="somaza_delivery_state" placeholder="SC"/>
+                            <field name="somaza_delivery_zip"/>
+                        </group>
+                        <group string="Operação &amp; Agendamento">
+                            <field name="picking_type_id" domain="[('code', '=', 'outgoing')]"/>
+                            <field name="location_id"/>
+                            <field name="location_dest_id"/>
+                            <field name="scheduled_date"/>
+                            <field name="origin"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Produtos" name="operations">
+                            <field name="move_ids_without_package">
+                                <list editable="bottom">
+                                    <field name="company_id" column_invisible="True"/>
+                                    <field name="name" column_invisible="True"/>
+                                    <field name="location_id" column_invisible="True"/>
+                                    <field name="location_dest_id" column_invisible="True"/>
+                                    <field name="product_id" required="1"/>
+                                    <field name="product_uom_qty" string="Demanda"/>
+                                    <field name="quantity" string="Quantidade"/>
+                                    <field name="product_uom" groups="uom.group_uom"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Entrega Somaza" name="somaza_delivery">
+                            <field name="somaza_maps_url" invisible="1"/>
+                            <field name="somaza_whatsapp_url" invisible="1"/>
+                            <div class="d-flex flex-wrap gap-2 mb-3">
+                                <button name="action_mark_out_for_delivery"
+                                        type="object"
+                                        string="Marcar Em Rota"
+                                        class="btn-secondary"
+                                        invisible="somaza_delivery_status == 'out_for_delivery'"/>
+                                <button name="action_mark_delivered"
+                                        type="object"
+                                        string="Marcar Entregue"
+                                        class="btn-primary"
+                                        invisible="somaza_delivery_status == 'delivered'"/>
+                                <button name="action_mark_issue"
+                                        type="object"
+                                        string="Ocorrência"
+                                        class="btn-secondary"
+                                        invisible="somaza_delivery_status == 'issue'"/>
+                                <button name="action_open_maps"
+                                        type="object"
+                                        string="Abrir Maps"
+                                        icon="fa-map-marker"
+                                        class="btn-secondary"
+                                        invisible="not somaza_maps_url"/>
+                                <button name="action_open_whatsapp"
+                                        type="object"
+                                        string="WhatsApp"
+                                        icon="fa-whatsapp"
+                                        class="btn-secondary"
+                                        invisible="not somaza_whatsapp_url"/>
+                            </div>
+                            <group>
+                                <group string="Status &amp; Recebimento">
+                                    <field name="somaza_delivery_status"/>
+                                    <field name="somaza_delivered_at"/>
+                                    <field name="somaza_receiver_name"/>
+                                    <field name="somaza_delivery_notes"/>
+                                </group>
+                                <group string="Comprovante">
+                                    <field name="somaza_delivery_photo" widget="image" class="oe_avatar"/>
+                                </group>
+                            </group>
+                        </page>
+                        <page string="Observações" name="note">
+                            <field name="note" nolabel="1" placeholder="Observações internas da entrega..."/>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
     <!-- Mobile-friendly Kanban for Entregas -->
     <record id="view_picking_kanban_somaza_entregas" model="ir.ui.view">
         <field name="name">stock.picking.kanban.somaza.entregas</field>
@@ -65,6 +183,8 @@
                 <field name="partner_id"/>
                 <field name="scheduled_date"/>
                 <field name="somaza_delivery_status"/>
+                <field name="somaza_delivery_street"/>
+                <field name="somaza_delivery_city"/>
                 <field name="somaza_maps_url"/>
                 <field name="somaza_whatsapp_url"/>
                 <templates>
@@ -81,6 +201,9 @@
                         </div>
                         <div class="text-muted mb-1">
                             <field name="partner_id"/>
+                        </div>
+                        <div class="text-muted small mb-1" t-if="record.somaza_delivery_street.raw_value or record.somaza_delivery_city.raw_value">
+                            <field name="somaza_delivery_street"/> <field name="somaza_delivery_city"/>
                         </div>
                         <div class="text-muted small mb-2">
                             <field name="scheduled_date"/>
@@ -185,6 +308,7 @@
     <record id="action_somaza_entregas_pendentes_form" model="ir.actions.act_window.view">
         <field name="sequence" eval="3"/>
         <field name="view_mode">form</field>
+        <field name="view_id" ref="view_picking_form_somaza_entregas_only"/>
         <field name="act_window_id" ref="action_somaza_entregas_pendentes"/>
     </record>
 

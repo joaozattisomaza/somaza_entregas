@@ -42,6 +42,11 @@ class StockPicking(models.Model):
     )
     somaza_delivery_notes = fields.Text(string="Obs. Entrega / Montagem")
     somaza_delivered_at = fields.Datetime(string="Entregue em", readonly=True)
+    somaza_delivery_street = fields.Char(string="Endereço (Rua / Nº)")
+    somaza_delivery_district = fields.Char(string="Bairro")
+    somaza_delivery_city = fields.Char(string="Cidade")
+    somaza_delivery_state = fields.Char(string="UF")
+    somaza_delivery_zip = fields.Char(string="CEP")
     somaza_maps_url = fields.Char(
         string="Link Google Maps",
         compute="_compute_somaza_urls",
@@ -52,31 +57,26 @@ class StockPicking(models.Model):
     )
 
     @api.depends(
-        "partner_id.street",
-        "partner_id.city",
-        "partner_id.state_id.code",
-        "partner_id.state_id.name",
-        "partner_id.zip",
+        "somaza_delivery_street",
+        "somaza_delivery_district",
+        "somaza_delivery_city",
+        "somaza_delivery_state",
+        "somaza_delivery_zip",
         "partner_id.mobile",
         "partner_id.phone",
     )
     def _compute_somaza_urls(self):
         for picking in self:
-            partner = picking.partner_id
-            if not partner:
-                picking.somaza_maps_url = False
-                picking.somaza_whatsapp_url = False
-                continue
-
             address_parts = [
-                part
+                part.strip()
                 for part in (
-                    partner.street,
-                    partner.city,
-                    partner.state_id.code or partner.state_id.name,
-                    partner.zip,
+                    picking.somaza_delivery_street,
+                    picking.somaza_delivery_district,
+                    picking.somaza_delivery_city,
+                    picking.somaza_delivery_state,
+                    picking.somaza_delivery_zip,
                 )
-                if part
+                if part and part.strip()
             ]
             picking.somaza_maps_url = (
                 f"https://www.google.com/maps/search/?api=1&query={quote_plus(', '.join(address_parts))}"
@@ -84,7 +84,12 @@ class StockPicking(models.Model):
                 else False
             )
 
-            digits = _normalize_br_phone(partner.mobile) or _normalize_br_phone(partner.phone)
+            partner = picking.partner_id
+            digits = (
+                (_normalize_br_phone(partner.mobile) or _normalize_br_phone(partner.phone))
+                if partner
+                else ""
+            )
             picking.somaza_whatsapp_url = f"https://wa.me/{digits}" if digits else False
 
     def action_mark_out_for_delivery(self):
@@ -114,7 +119,7 @@ class StockPicking(models.Model):
     def action_open_maps(self):
         return self._open_url_action(
             self.somaza_maps_url,
-            _("Endereço do cliente incompleto para abrir no Google Maps."),
+            _("Endereço de entrega manual incompleto para abrir no Google Maps."),
         )
 
     def action_open_whatsapp(self):
