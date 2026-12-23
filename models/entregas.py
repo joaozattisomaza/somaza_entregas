@@ -19,8 +19,74 @@ def _normalize_br_phone(raw_phone):
     return digits
 
 
+class SomazaDeliveryTeam(models.Model):
+    _name = "somaza.delivery.team"
+    _description = "Dupla de Entrega / Montagem"
+    _order = "name asc"
+
+    name = fields.Char(string="Nome da Dupla", required=True)
+    active = fields.Boolean(default=True)
+    company_id = fields.Many2one(
+        "res.company",
+        string="Empresa",
+        required=True,
+        default=lambda self: self.env.company,
+    )
+    member_ids = fields.Many2many(
+        "res.users",
+        string="Entregadores / Montadores",
+    )
+    notes = fields.Char(string="Veículo / Observações")
+
+
 class StockPicking(models.Model):
     _inherit = "stock.picking"
+
+    somaza_service_type = fields.Selection(
+        selection=[
+            ("delivery_only", "Somente Entrega"),
+            ("delivery_assembly", "Entrega + Montagem Inclusa"),
+        ],
+        string="Tipo de Serviço",
+        default="delivery_only",
+        tracking=True,
+    )
+    somaza_approval_state = fields.Selection(
+        selection=[
+            ("to_approve", "Aguardando Aprovação"),
+            ("approved", "Aprovada"),
+        ],
+        string="Aprovação",
+        default="to_approve",
+        tracking=True,
+        copy=False,
+    )
+    somaza_team_id = fields.Many2one(
+        "somaza.delivery.team",
+        string="Dupla Responsável",
+        tracking=True,
+        copy=False,
+        group_expand="_group_expand_somaza_team_id",
+        domain="[('company_id', 'in', [company_id, False])]",
+    )
+
+    @api.model
+    def _group_expand_somaza_team_id(self, teams, domain, order=None):
+        return self.env["somaza.delivery.team"].search(
+            [("company_id", "in", [self.env.company.id, False]), ("active", "=", True)],
+            order=order or "name asc",
+        )
+    somaza_approved_by = fields.Many2one(
+        "res.users",
+        string="Aprovado por",
+        readonly=True,
+        copy=False,
+    )
+    somaza_approved_at = fields.Datetime(
+        string="Aprovado em",
+        readonly=True,
+        copy=False,
+    )
 
     somaza_delivery_status = fields.Selection(
         selection=[
@@ -47,6 +113,7 @@ class StockPicking(models.Model):
     somaza_delivery_city = fields.Char(string="Cidade")
     somaza_delivery_state = fields.Char(string="UF")
     somaza_delivery_zip = fields.Char(string="CEP")
+    somaza_route_seq = fields.Integer(string="Ordem na Rota", default=10, copy=False)
     somaza_maps_url = fields.Char(
         string="Link Google Maps",
         compute="_compute_somaza_urls",
@@ -55,6 +122,20 @@ class StockPicking(models.Model):
         string="Link WhatsApp",
         compute="_compute_somaza_urls",
     )
+
+    def _get_manual_address_str(self):
+        parts = [
+            part.strip()
+            for part in (
+                self.somaza_delivery_street,
+                self.somaza_delivery_district,
+                self.somaza_delivery_city,
+                self.somaza_delivery_state,
+                self.somaza_delivery_zip,
+            )
+            if part and part.strip()
+        ]
+        return ", ".join(parts)
 
     @api.depends(
         "somaza_delivery_street",
@@ -67,20 +148,10 @@ class StockPicking(models.Model):
     )
     def _compute_somaza_urls(self):
         for picking in self:
-            address_parts = [
-                part.strip()
-                for part in (
-                    picking.somaza_delivery_street,
-                    picking.somaza_delivery_district,
-                    picking.somaza_delivery_city,
-                    picking.somaza_delivery_state,
-                    picking.somaza_delivery_zip,
-                )
-                if part and part.strip()
-            ]
+            addr = picking._get_manual_address_str()
             picking.somaza_maps_url = (
-                f"https://www.google.com/maps/search/?api=1&query={quote_plus(', '.join(address_parts))}"
-                if address_parts
+                f"https://www.google.com/maps/search/?api=1&query={quote_plus(addr)}"
+                if addr
                 else False
             )
 
@@ -105,6 +176,42 @@ class StockPicking(models.Model):
 
     def action_mark_issue(self):
         self.write({"somaza_delivery_status": "issue"})
+
+    def _check_delivery_manager(self):
+        if self.env.su:
+            return
+        if not (
+            self.env.user.has_group("stock.group_stock_manager")
+            or self.env.user.has_group("base.group_system")
+        ):
+            raise UserError(
+                _("Apenas administradores ou gerentes podem aprovar ou atribuir duplas nas entregas.")
+            )
+
+    def write(self, vals):
+        if "somaza_approval_state" in vals or "somaza_team_id" in vals or "somaza_route_seq" in vals:
+            self._check_delivery_manager()
+        return super().write(vals)
+
+    def action_approve_delivery(self):
+        self._check_delivery_manager()
+        self.write(
+            {
+                "somaza_approval_state": "approved",
+                "somaza_approved_by": self.env.user.id,
+                "somaza_approved_at": fields.Datetime.now(),
+            }
+        )
+
+    def action_reopen_approval(self):
+        self._check_delivery_manager()
+        self.write(
+            {
+                "somaza_approval_state": "to_approve",
+                "somaza_approved_by": False,
+                "somaza_approved_at": False,
+            }
+        )
 
     def _open_url_action(self, url, missing_message):
         self.ensure_one()
@@ -133,7 +240,88 @@ class StockPickingBatch(models.Model):
     _inherit = "stock.picking.batch"
 
     somaza_route_name = fields.Char(string="Rota / Região")
+    somaza_team_id = fields.Many2one(
+        "somaza.delivery.team",
+        string="Dupla Responsável",
+        domain="[('company_id', 'in', [company_id, False])]",
+    )
     somaza_n8n_notified = fields.Boolean(string="Clientes Notificados", readonly=True)
+    somaza_route_maps_url = fields.Char(
+        string="Rota no Google Maps",
+        compute="_compute_somaza_route_maps_url",
+    )
+
+    @api.depends(
+        "picking_ids.somaza_route_seq",
+        "picking_ids.somaza_delivery_street",
+        "picking_ids.somaza_delivery_district",
+        "picking_ids.somaza_delivery_city",
+        "picking_ids.somaza_delivery_state",
+        "picking_ids.somaza_delivery_zip",
+    )
+    def _compute_somaza_route_maps_url(self):
+        for batch in self:
+            ordered = batch.picking_ids.sorted(key=lambda p: (p.somaza_route_seq, p.id))
+            stops = [addr for addr in (p._get_manual_address_str() for p in ordered) if addr]
+            if not stops:
+                batch.somaza_route_maps_url = False
+                continue
+            comp = batch.company_id
+            origin_parts = [
+                part.strip()
+                for part in (comp.street, comp.city, comp.state_id.code or comp.state_id.name, comp.zip)
+                if part and part.strip()
+            ]
+            if not origin_parts and len(stops) == 1:
+                batch.somaza_route_maps_url = (
+                    f"https://www.google.com/maps/search/?api=1&query={quote_plus(stops[0])}"
+                )
+                continue
+            origin = ", ".join(origin_parts) if origin_parts else stops[0]
+            destination = stops[-1]
+            waypoints = (stops[:-1] if origin_parts else stops[1:-1])[:9]
+            url = (
+                f"https://www.google.com/maps/dir/?api=1"
+                f"&origin={quote_plus(origin)}"
+                f"&destination={quote_plus(destination)}"
+            )
+            if waypoints:
+                url += f"&waypoints={quote_plus('|'.join(waypoints))}"
+            batch.somaza_route_maps_url = url
+
+    def action_open_route_maps(self):
+        self.ensure_one()
+        if not self.somaza_route_maps_url:
+            raise UserError(_("Nenhuma entrega com endereço manual preenchido neste romaneio."))
+        return {
+            "type": "ir.actions.act_url",
+            "url": self.somaza_route_maps_url,
+            "target": "new",
+        }
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        batches = super().create(vals_list)
+        for batch in batches:
+            if batch.somaza_team_id and batch.picking_ids:
+                batch.picking_ids.write({"somaza_team_id": batch.somaza_team_id.id})
+        return batches
+
+    def write(self, vals):
+        res = super().write(vals)
+        if "somaza_team_id" in vals or "picking_ids" in vals:
+            for batch in self:
+                if not batch.picking_ids:
+                    continue
+                if "somaza_team_id" in vals:
+                    batch.picking_ids.write({"somaza_team_id": batch.somaza_team_id.id})
+                elif batch.somaza_team_id:
+                    todo = batch.picking_ids.filtered(
+                        lambda p: p.somaza_team_id != batch.somaza_team_id
+                    )
+                    if todo:
+                        todo.write({"somaza_team_id": batch.somaza_team_id.id})
+        return res
 
     def action_notify_out_for_delivery(self):
         self.ensure_one()

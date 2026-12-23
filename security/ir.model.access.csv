@@ -2,3 +2,6 @@ id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
 access_somaza_delivery_config_user,somaza.delivery.config.user,model_somaza_delivery_config,stock.group_stock_user,1,0,0,0
 access_somaza_delivery_config_manager,somaza.delivery.config.manager,model_somaza_delivery_config,stock.group_stock_manager,1,1,1,1
 access_somaza_delivery_config_system,somaza.delivery.config.system,model_somaza_delivery_config,base.group_system,1,1,1,1
+access_somaza_delivery_team_user,somaza.delivery.team.user,model_somaza_delivery_team,stock.group_stock_user,1,0,0,0
+access_somaza_delivery_team_manager,somaza.delivery.team.manager,model_somaza_delivery_team,stock.group_stock_manager,1,1,1,1
+access_somaza_delivery_team_system,somaza.delivery.team.system,model_somaza_delivery_team,base.group_system,1,1,1,1

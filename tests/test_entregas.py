@@ -41,12 +41,89 @@ class TestSomazaEntregas(TransactionCase):
 
     def test_urls_computation(self):
         picking = self._create_outgoing_picking()
-        self.assertIn("https://www.google.com/maps/search/?api=1&query=", picking.somaza_maps_url)
-        self.assertIn("Joinville", picking.somaza_maps_url)
+        self.assertFalse(picking.somaza_maps_url)
         self.assertEqual(picking.somaza_whatsapp_url, "https://wa.me/5547999991234")
+
+        picking.write(
+            {
+                "somaza_delivery_street": "Av. Brasil, 250",
+                "somaza_delivery_city": "Chapecó",
+                "somaza_delivery_state": "SC",
+            }
+        )
+        self.assertIn("https://www.google.com/maps/search/?api=1&query=", picking.somaza_maps_url)
+        self.assertIn("Chapec", picking.somaza_maps_url)
+        self.assertNotIn("Joinville", picking.somaza_maps_url)
 
         self.partner.mobile = "+55 (47) 99999-1234"
         self.assertEqual(picking.somaza_whatsapp_url, "https://wa.me/5547999991234")
+
+    def test_service_type_approval_and_teams(self):
+        team = self.env["somaza.delivery.team"].create(
+            {
+                "name": "Dupla 01 - João e Carlos",
+                "company_id": self.env.company.id,
+            }
+        )
+        stock_user = self.env["res.users"].create(
+            {
+                "name": "Vendedor Entrega",
+                "login": "vendedor_entrega_somaza",
+                "groups_id": [(6, 0, [self.env.ref("stock.group_stock_user").id])],
+            }
+        )
+        stock_manager = self.env["res.users"].create(
+            {
+                "name": "Gerente Entrega",
+                "login": "gerente_entrega_somaza",
+                "groups_id": [(6, 0, [self.env.ref("stock.group_stock_manager").id])],
+            }
+        )
+        picking = self._create_outgoing_picking()
+        picking.with_user(stock_user).write({"somaza_service_type": "delivery_assembly"})
+        self.assertEqual(picking.somaza_service_type, "delivery_assembly")
+        self.assertEqual(picking.somaza_approval_state, "to_approve")
+
+        with self.assertRaises(UserError):
+            picking.with_user(stock_user).action_approve_delivery()
+        with self.assertRaises(UserError):
+            picking.with_user(stock_user).write({"somaza_approval_state": "approved"})
+        with self.assertRaises(UserError):
+            picking.with_user(stock_user).write({"somaza_team_id": team.id})
+        with self.assertRaises(UserError):
+            picking.with_user(stock_user).write({"somaza_route_seq": 1})
+
+        picking.with_user(stock_manager).write(
+            {
+                "somaza_team_id": team.id,
+                "somaza_route_seq": 1,
+                "somaza_delivery_street": "Rua A, 10",
+                "somaza_delivery_city": "Xaxim",
+            }
+        )
+        picking.with_user(stock_manager).action_approve_delivery()
+        self.assertEqual(picking.somaza_approval_state, "approved")
+        self.assertEqual(picking.somaza_approved_by, stock_manager)
+        self.assertTrue(picking.somaza_approved_at)
+
+        picking_2 = self._create_outgoing_picking()
+        picking_2.with_user(stock_manager).write(
+            {
+                "somaza_route_seq": 2,
+                "somaza_delivery_street": "Rua B, 20",
+                "somaza_delivery_city": "Chapecó",
+            }
+        )
+        batch = self.env["stock.picking.batch"].with_user(stock_manager).create(
+            {
+                "somaza_team_id": team.id,
+                "picking_ids": [(6, 0, [picking.id, picking_2.id])],
+            }
+        )
+        self.assertEqual(batch.somaza_team_id, team)
+        self.assertEqual(picking_2.somaza_team_id, team)
+        self.assertIn("https://www.google.com/maps/dir/?api=1", batch.somaza_route_maps_url)
+        self.assertIn("Chapec", batch.somaza_route_maps_url)
 
     def test_action_mark_delivered(self):
         picking = self._create_outgoing_picking()
